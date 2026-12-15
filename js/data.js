@@ -16,7 +16,6 @@ window.MODULES = [
       {
         id: "subuh",
         title: "Sholat Subuh",
-        short: "Subuh",
         answer: 2,
         img: "assets/rakaat/subuh.jpg",
         desc: "Dikerjakan pagi hari saat fajar terbit, jumlahnya 2 rakaat.",
@@ -25,7 +24,6 @@ window.MODULES = [
       {
         id: "dzuhur",
         title: "Sholat Dzuhur",
-        short: "Dzuhur",
         answer: 4,
         img: "assets/rakaat/dzuhur.jpg",
         desc: "Dikerjakan siang hari saat matahari terang, jumlahnya 4 rakaat.",
@@ -34,7 +32,6 @@ window.MODULES = [
       {
         id: "ashar",
         title: "Sholat Ashar",
-        short: "Ashar",
         answer: 4,
         img: "assets/rakaat/ashar.jpg",
         desc: "Dikerjakan pada sore hari yang teduh, jumlahnya 4 rakaat.",
@@ -43,7 +40,6 @@ window.MODULES = [
       {
         id: "maghrib",
         title: "Sholat Maghrib",
-        short: "Maghrib",
         answer: 3,
         img: "assets/rakaat/maghrib.jpg",
         desc: "Dikerjakan saat matahari terbenam di waktu senja, jumlahnya 3 rakaat.",
@@ -52,7 +48,6 @@ window.MODULES = [
       {
         id: "isya",
         title: "Sholat Isya",
-        short: "Isya",
         answer: 4,
         img: "assets/rakaat/isya.jpg",
         desc: "Dikerjakan pada malam hari sebelum tidur, jumlahnya 4 rakaat.",

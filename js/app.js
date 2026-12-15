@@ -28,6 +28,21 @@
   let voicePlayer = null;
   let userInteracted = false;
   let suppressClickUntil = 0;
+  let stepTimer = null;
+  let activeDragCancel = null;
+  let viewToken = 0;
+
+  function resetTransient() {
+    viewToken++;
+    if (stepTimer) {
+      clearTimeout(stepTimer);
+      stepTimer = null;
+    }
+    if (activeDragCancel) {
+      activeDragCancel();
+      activeDragCancel = null;
+    }
+  }
 
   function loadStore() {
     const fallback = { stars: {}, muted: false };
@@ -168,16 +183,27 @@
     return out;
   }
 
-  function imgTag(src, alt) {
-    return `<img src="${src}" alt="${alt}" loading="eager" onerror="this.style.opacity='0.2';this.alt='Gambar belum termuat: ${alt}'">`;
+  function escapeAttr(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
   }
 
-  /* Pointer Drag + Tap helper: moves a card visually after 8px threshold and drops on [data-drop] */
-  function makeDraggable(el, getPayload, onDropTarget) {
+  function imgTag(src, alt) {
+    return `<img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}" loading="eager" onerror="this.style.opacity='0.2'">`;
+  }
+
+  /* Pointer Drag + Tap helper: locks pointerId + viewToken and cancels cleanly across round transitions */
+  function makeDraggable(el, canDrag, getPayload, onDropTarget) {
     el.addEventListener("pointerdown", (startEv) => {
       if (startEv.button && startEv.button !== 0) return;
       if (startEv.target.closest("[data-no-drag]")) return;
+      if (activeDragCancel || !canDrag()) return;
 
+      const dragPointerId = startEv.pointerId;
+      const startToken = viewToken;
       const startX = startEv.clientX;
       const startY = startEv.clientY;
       const rect = el.getBoundingClientRect();
@@ -191,7 +217,25 @@
         }
       }
 
+      function cleanup() {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        el.style.opacity = "";
+        clearHover();
+        if (ghost) {
+          ghost.remove();
+          ghost = null;
+        }
+        if (activeDragCancel === cleanup) activeDragCancel = null;
+      }
+
       function onMove(ev) {
+        if (dragPointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== dragPointerId) return;
+        if (startToken !== viewToken || !canDrag()) {
+          cleanup();
+          return;
+        }
         const dx = ev.clientX - startX;
         const dy = ev.clientY - startY;
         if (!ghost && Math.hypot(dx, dy) > 8) {
@@ -218,22 +262,20 @@
       }
 
       function onUp(ev) {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onUp);
-        el.style.opacity = "";
+        if (dragPointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== dragPointerId) return;
+        const hadGhost = Boolean(ghost);
+        const target = hovered;
+        cleanup();
 
-        if (ghost) {
+        if (hadGhost) {
           suppressClickUntil = Date.now() + 260;
-          ghost.remove();
-          const target = hovered;
-          clearHover();
-          if (target && ev.type !== "pointercancel") {
+          if (target && ev.type !== "pointercancel" && startToken === viewToken && canDrag()) {
             onDropTarget(target.dataset.drop, getPayload(), target, el);
           }
         }
       }
 
+      activeDragCancel = cleanup;
       window.addEventListener("pointermove", onMove, { passive: false });
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", onUp);
@@ -242,6 +284,7 @@
 
   /* Home Screen */
   function renderHome() {
+    resetTransient();
     closeModal();
     stopSpeech();
     const earned = totalStars();
@@ -331,6 +374,7 @@
 
   /* Learn Mode (Flashcard Carousel) */
   function renderLearn(mod, startIdx) {
+    resetTransient();
     closeModal();
     let idx = Math.max(0, Math.min(startIdx || 0, mod.items.length - 1));
 
@@ -421,6 +465,7 @@
 
   /* Play Mode Router */
   function renderPlay(mod) {
+    resetTransient();
     closeModal();
     stopSpeech();
     if (mod.type === "sequence") renderSequenceGame(mod);
@@ -448,6 +493,8 @@
     }
 
     function drawStep(feedbackMsg, feedbackTone) {
+      resetTransient();
+      const roundToken = viewToken;
       const target = mod.items[stepIdx];
       const choices = buildChoices(target);
       const pct = Math.round((stepIdx / mod.items.length) * 100);
@@ -501,13 +548,14 @@
       }
 
       function evaluateChoice(chosenKind, cardEl) {
-        if (locked) return;
+        if (locked || roundToken !== viewToken) return;
         userInteracted = true;
         const bar = document.getElementById("feedbackBar");
         const slot = document.getElementById("seqTargetSlot");
 
         if (chosenKind === target.kind) {
           locked = true;
+          if (activeDragCancel) activeDragCancel();
           playSfx("ok");
           slot.classList.add("pop-ok");
           slot.style.borderColor = "#22c55e";
@@ -517,7 +565,8 @@
           bar.textContent = `Alhamdulillah tepat: ${target.title}!`;
           playVoice(`fb-${mod.id}-${target.id}`, `Benar! ${target.title}.`);
 
-          setTimeout(() => {
+          stepTimer = setTimeout(() => {
+            if (roundToken !== viewToken) return;
             stepIdx++;
             locked = false;
             if (stepIdx >= mod.items.length) finishGame(mod, mistakes);
@@ -542,7 +591,7 @@
           if (Date.now() < suppressClickUntil) return;
           evaluateChoice(card.dataset.kind, card);
         });
-        makeDraggable(card, () => card.dataset.kind, (_dropId, chosenKind, _zone, srcEl) => {
+        makeDraggable(card, () => !locked && roundToken === viewToken, () => card.dataset.kind, (_dropId, chosenKind, _zone, srcEl) => {
           evaluateChoice(chosenKind, srcEl);
         });
       });
@@ -560,6 +609,8 @@
     let locked = false;
 
     function drawRound() {
+      resetTransient();
+      const roundToken = viewToken;
       const item = queue[idx];
       const pct = Math.round((idx / queue.length) * 100);
       const promptText = mod.id === "rakaat"
@@ -620,12 +671,13 @@
       });
 
       function evaluateBucket(chosenVal, bucketEl) {
-        if (locked) return;
+        if (locked || roundToken !== viewToken) return;
         userInteracted = true;
         const bar = document.getElementById("feedbackBar");
 
         if (String(chosenVal) === String(item.answer)) {
           locked = true;
+          if (activeDragCancel) activeDragCancel();
           playSfx("ok");
           if (bucketEl) bucketEl.classList.add("pop-ok");
           stageCard.classList.add("pop-ok");
@@ -635,7 +687,8 @@
           bar.textContent = msg;
           playVoice(fbKey, msg);
 
-          setTimeout(() => {
+          stepTimer = setTimeout(() => {
+            if (roundToken !== viewToken) return;
             idx++;
             locked = false;
             if (idx >= queue.length) finishGame(mod, mistakes);
@@ -661,7 +714,7 @@
         });
       });
 
-      makeDraggable(stageCard, () => item.id, (dropVal, _payload, zoneEl) => {
+      makeDraggable(stageCard, () => !locked && roundToken === viewToken, () => item.id, (dropVal, _payload, zoneEl) => {
         evaluateBucket(dropVal, zoneEl);
       });
 
@@ -673,6 +726,7 @@
 
   /* End-of-Game Celebration & Reset Modals */
   function finishGame(mod, mistakes) {
+    resetTransient();
     const earned = mistakes <= 1 ? 3 : mistakes <= 3 ? 2 : 1;
     const prev = Number(store.stars[mod.id]) || 0;
     if (earned > prev) {
